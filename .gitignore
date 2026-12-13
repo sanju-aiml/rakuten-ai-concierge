@@ -1,0 +1,7 @@
+*.db
+__pycache__/
+.ipynb_checkpoints/
+frontend/config.json
+*.log
+cloudflared
+searches_feedback.jsonl

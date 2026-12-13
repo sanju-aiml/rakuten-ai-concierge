@@ -1,0 +1,9 @@
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+transformers>=4.56
+torch
+sentencepiece
+langid
+pillow
+numpy
