@@ -6,8 +6,10 @@ Kaimono AI extras: any-language text, voice and images.
   Vision     CLIP zero-shot item recognition over our product vocabulary + common items
   Barcodes   JAN/EAN/UPC lookup (Open Food Facts, UPCitemdb) and QR text/URLs
 
-These use pretrained open models (they are not our fine-tuned model):
-  openai/whisper-small (MIT), facebook/nllb-200-distilled-600M (CC-BY-NC-4.0), openai/clip-vit-base-patch16 (MIT).
+These use pretrained open models (they are not our fine-tuned model). On a GPU the larger, more accurate ones:
+  voice        openai/whisper-large-v3-turbo (GPU) / openai/whisper-small (CPU)          MIT
+  translation  facebook/nllb-200-distilled-1.3B (GPU) / facebook/nllb-200-distilled-600M   CC-BY-NC-4.0
+  vision       openai/clip-vit-large-patch14 (GPU) / openai/clip-vit-base-patch16 (CPU)  MIT
 Override with WHISPER_ID, NLLB_ID, CLIP_ID (for example a CLIP fine-tuned with training/train_image_clip.py).
 Everything loads in a background thread; /api/health reports what is ready.
 """
@@ -24,11 +26,13 @@ import urllib.request
 
 import numpy as np
 
+from brands import BRANDS
 from shopping_parser import PRODUCTS
 
-WHISPER_ID = os.environ.get("WHISPER_ID", "openai/whisper-small")
-NLLB_ID = os.environ.get("NLLB_ID", "facebook/nllb-200-distilled-600M")
-CLIP_ID = os.environ.get("CLIP_ID", "openai/clip-vit-base-patch16")
+WHISPER_ID = os.environ.get("WHISPER_ID", "")       # empty: chosen by device when loading
+NLLB_ID = os.environ.get("NLLB_ID", "")
+CLIP_ID = os.environ.get("CLIP_ID", "")
+MODELS = {}                                          # what actually loaded, for /api/health
 
 READY = {"translate": False, "voice": False, "vision": False}
 ERRORS = {}
@@ -49,7 +53,7 @@ LANGS = {
 }
 
 SCRIPTS = [  # (regex, language)
-    (r"[぀-ヿ]", "ja"), (r"[가-힯]", "ko"), (r"[一-鿿]", "zh"), (r"[ఀ-౿]", "te"),
+    (r"[぀-ヿ]|円|以下|以上|安い", "ja"), (r"[가-힯]", "ko"), (r"[一-鿿]", "zh"), (r"[ఀ-౿]", "te"),
     (r"[஀-௿]", "ta"), (r"[ಀ-೿]", "kn"), (r"[ഀ-ൿ]", "ml"), (r"[ঀ-৿]", "bn"),
     (r"[઀-૿]", "gu"), (r"[਀-੿]", "pa"), (r"[ऀ-ॿ]", "hi"), (r"[฀-๿]", "th"),
     (r"[؀-ۿ]", "ar"), (r"[Ѐ-ӿ]", "ru"),
@@ -65,18 +69,37 @@ def detect_lang(text):
     words = set(re.findall(r"[a-z]+", text.lower()))
     if words & ROMANIZED_INDIAN:          # "naku 3000 lopu matcha kavali": our model reads this directly
         return "en"
+    ascii_only = all(ord(c) < 128 for c in text)
+    if ascii_only and words & ENGLISH_WORDS:   # "cheapest matcha under 3000 yen" is English, whatever langid thinks
+        return "en"
     try:
-        from langid.langid import LanguageIdentifier, model
-        ident = LanguageIdentifier.from_modelstring(model, norm_probs=True)
-        ident.set_languages(["en", "es", "fr", "de", "it", "pt", "id", "vi", "tr"])
-        lang, prob = ident.classify(text)
-        ascii_only = all(ord(c) < 128 for c in text)
+        lang, prob = _langid().classify(text)
         if lang != "en" and (prob >= 0.95 if ascii_only else prob >= 0.6) and len(words) >= 3:
             return lang
     except Exception:
         pass
     return "en"
 
+
+_ident = []
+
+
+def _langid():
+    if not _ident:                            # loading the langid model takes ~2 s: do it once
+        from langid.langid import LanguageIdentifier, model
+        ident = LanguageIdentifier.from_modelstring(model, norm_probs=True)
+        ident.set_languages(["en", "es", "fr", "de", "it", "pt", "id", "vi", "tr"])
+        _ident.append(ident)
+    return _ident[0]
+
+
+ENGLISH_WORDS = set("""under below less than cheapest cheap cheaper best rated top most expensive price prices yen want need
+show find buy get the for with and my some good new newest latest reviews reviewed review around between maximum minimum
+budget please looking search over above from sort lowest highest popular quality gift kids men women something anything
+i'm i'd want looking order rating stars star within affordable premium luxury budget-friendly""".split())
+
+STOP_WORDS = set("""for the and with from that this these those you your our are was were can could would should will
+any some what which who how why when where kid kids son daughter mom dad wife husband friend friends gift present""".split())
 
 ROMANIZED_INDIAN = set("""naku nenu kavali kavalenu kaavali lopu chupinchu chupinchandi kosam undi unna ivvu konali kontanu
 baagundi manchi takkuva ekkuva dhara mujhe chahiye dikhao dikha sabse wala wali liye kharidna sasta saste mehenga
@@ -96,42 +119,74 @@ def _device():
     return dev, torch.float16
 
 
+def _pick(env_value, gpu_id, cpu_id):
+    if env_value:
+        return env_value
+    return gpu_id if _device()[0] != "cpu" else cpu_id
+
+
 def _load_translator():
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
     dev, dtype = _device()
-    _m["nllb_tok"] = AutoTokenizer.from_pretrained(NLLB_ID)
-    _m["nllb"] = AutoModelForSeq2SeqLM.from_pretrained(NLLB_ID, dtype=dtype).to(dev).eval()
+    mid = _pick(NLLB_ID, "facebook/nllb-200-distilled-1.3B", "facebook/nllb-200-distilled-600M")
+    _m["nllb_tok"] = AutoTokenizer.from_pretrained(mid)
+    _m["nllb"] = AutoModelForSeq2SeqLM.from_pretrained(mid, dtype=dtype).to(dev).eval()
+    MODELS["translate"] = mid
     READY["translate"] = True
 
 
 def _load_whisper():
     from transformers import WhisperForConditionalGeneration, WhisperProcessor
     dev, dtype = _device()
-    _m["wproc"] = WhisperProcessor.from_pretrained(WHISPER_ID)
-    _m["whisper"] = WhisperForConditionalGeneration.from_pretrained(WHISPER_ID, dtype=dtype).to(dev).eval()
+    mid = _pick(WHISPER_ID, "openai/whisper-large-v3-turbo", "openai/whisper-small")
+    _m["wproc"] = WhisperProcessor.from_pretrained(mid)
+    _m["whisper"] = WhisperForConditionalGeneration.from_pretrained(mid, dtype=dtype).to(dev).eval()
+    tk = _m["wproc"].tokenizer
+    ids = {c: tk.convert_tokens_to_ids(f"<|{c}|>") for c in LANGS}
+    _m["wlang"] = {c: i for c, i in ids.items() if isinstance(i, int) and i != tk.unk_token_id}
+    _m["wsot"] = tk.convert_tokens_to_ids("<|startoftranscript|>")
+    MODELS["voice"] = mid
     READY["voice"] = True
+
+
+def _text_features(texts):
+    import torch
+    feats = []
+    with torch.no_grad():
+        for i in range(0, len(texts), 64):
+            t = _m["cproc"](text=texts[i:i + 64], return_tensors="pt", padding=True, truncation=True).to(_m["clip"].device)
+            feats.append(_features(_m["clip"].get_text_features(**t)).float())
+    f = torch.cat(feats)
+    return f / f.norm(dim=-1, keepdim=True)
+
+
+GENERIC_PROMPTS = ["a product with no visible logo", "a plain unbranded item", "a photo of an everyday object"]
 
 
 def _load_clip():
     import torch
     from transformers import CLIPModel, CLIPProcessor
     dev, dtype = _device()
-    _m["cproc"] = CLIPProcessor.from_pretrained(CLIP_ID)
-    _m["clip"] = CLIPModel.from_pretrained(CLIP_ID, dtype=dtype).to(dev).eval()
+    mid = _pick(CLIP_ID, "openai/clip-vit-large-patch14", "openai/clip-vit-base-patch16")
+    _m["cproc"] = CLIPProcessor.from_pretrained(mid)
+    _m["clip"] = CLIPModel.from_pretrained(mid, dtype=dtype).to(dev).eval()
     labels = vision_labels()
-    with torch.no_grad():
-        feats = []
-        for i in range(0, len(labels), 64):
-            batch = [f"a photo of {lab[0]}, a product" for lab in labels[i:i + 64]]
-            t = _m["cproc"](text=batch, return_tensors="pt", padding=True).to(dev)
-            feats.append(_features(_m["clip"].get_text_features(**t)).float())
-        f = torch.cat(feats)
     _m["clip_labels"] = labels
-    _m["clip_text"] = f / f.norm(dim=-1, keepdim=True)
+    _m["clip_text"] = _text_features([f"a photo of {lab[0]}, a product" for lab in labels])
+    _m["clip_plain"] = _text_features([lab[0] for lab in labels])                   # for text -> nearest product
+    logo = _text_features([f"the {b['en']} logo" for b in BRANDS])
+    prod = _text_features([f"a {b['en']} brand product" for b in BRANDS])
+    brand = logo + prod
+    _m["clip_brands"] = torch.cat([brand / brand.norm(dim=-1, keepdim=True), _text_features(GENERIC_PROMPTS)])
+    MODELS["vision"] = mid
     READY["vision"] = True
 
 
 def load_all():
+    try:
+        _langid()
+    except Exception:
+        pass
     for name, fn in (("translate", _load_translator), ("voice", _load_whisper), ("vision", _load_clip)):
         try:
             fn()
@@ -146,7 +201,7 @@ def start_background_loading():
 
 
 def status():
-    return {"features": dict(READY), "errors": dict(ERRORS),
+    return {"features": dict(READY), "errors": dict(ERRORS), "models": dict(MODELS),
             "languages": {k: v[2] for k, v in LANGS.items()}}
 
 
@@ -165,7 +220,8 @@ def translate(text, src, tgt):
     with _lock, torch.no_grad():
         tok.src_lang = LANGS[src][0]
         enc = tok(text[:400], return_tensors="pt").to(model.device)
-        out = model.generate(**enc, forced_bos_token_id=tok.convert_tokens_to_ids(LANGS[tgt][0]), max_new_tokens=160, num_beams=2)
+        out = model.generate(**enc, forced_bos_token_id=tok.convert_tokens_to_ids(LANGS[tgt][0]), max_new_tokens=160,
+                             num_beams=2 if model.device.type == "cuda" else 1)   # greedy on CPU: about 2x faster
     return tok.batch_decode(out, skip_special_tokens=True)[0].strip()
 
 
@@ -188,26 +244,46 @@ def decode_audio(data):
     return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
-def transcribe(data):
-    """Returns {"text": original words, "lang": iso code, "text_en": English}."""
+def _spoken_language(feats):
+    """Whisper's language guess, restricted to the languages this app supports. Returns (code, probability)."""
+    import torch
+    model, ids = _m["whisper"], _m["wlang"]
+    logits = model(input_features=feats, decoder_input_ids=torch.tensor([[_m["wsot"]]], device=model.device)).logits[0, -1]
+    codes = list(ids)
+    probs = torch.softmax(logits[[ids[c] for c in codes]].float(), dim=-1)
+    best = int(probs.argmax())
+    return codes[best], round(float(probs[best]), 2)
+
+
+def transcribe(data, lang=None):
+    """Returns {"text": original words, "lang": iso code, "lang_prob": confidence, "text_en": English}.
+    lang: the language the user chose to speak in (much more accurate than guessing), or None to detect it."""
     import torch
     audio = decode_audio(data)
-    if len(audio) < 1600:
-        raise ValueError("the recording is too short")
+    if len(audio) < 4000:
+        raise ValueError("the recording is too short, hold the button a little longer")
+    peak = float(np.abs(audio).max())
+    if peak < 0.01:
+        raise ValueError("I could not hear you, please speak closer to the microphone")
+    if peak < 0.5:
+        audio = audio * (0.9 / peak)                  # quiet phone microphones: normalise the volume
     proc, model = _m["wproc"], _m["whisper"]
     feats = proc(audio, sampling_rate=16000, return_tensors="pt").input_features.to(model.device, model.dtype)
+    prob = 1.0
     with _lock, torch.no_grad():
-        lang = "en"
-        try:
-            tok = proc.tokenizer.convert_ids_to_tokens(model.detect_language(feats).tolist())[0]
-            lang = tok.strip("<|>") or "en"
-        except Exception:
-            pass
+        if lang not in _m["wlang"]:
+            try:
+                lang, prob = _spoken_language(feats)
+            except Exception:
+                lang, prob = "en", 0.0
         text = proc.batch_decode(model.generate(feats, task="transcribe", language=lang, max_new_tokens=200),
                                  skip_special_tokens=True)[0].strip()
-        text_en = text if lang == "en" else proc.batch_decode(
-            model.generate(feats, task="translate", language=lang, max_new_tokens=200), skip_special_tokens=True)[0].strip()
-    return {"text": text, "lang": lang, "text_en": text_en}
+        whisper_en = lang != "en" and not READY["translate"] and "turbo" not in MODELS.get("voice", "")
+        text_en = proc.batch_decode(model.generate(feats, task="translate", language=lang, max_new_tokens=200),
+                                    skip_special_tokens=True)[0].strip() if whisper_en else text
+    if lang != "en" and not whisper_en:
+        text_en = translate(text, lang, "en") or text     # one Whisper pass + the translator: faster and works with turbo
+    return {"text": text, "lang": lang, "lang_prob": prob, "text_en": text_en}
 
 
 # ----------------------------------------------------------------------------- vision
@@ -252,7 +328,8 @@ def vision_labels():
     return out
 
 
-def classify_image(data, k=3):
+def classify_image(data, k=3, with_brands=False):
+    """Top-k item guesses; with_brands=True also returns up to 2 brand/logo guesses (empty when it looks unbranded)."""
     import torch
     from PIL import Image, ImageOps
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
@@ -264,9 +341,54 @@ def classify_image(data, k=3):
         f = f / f.norm(dim=-1, keepdim=True)
         probs = (100.0 * f @ _m["clip_text"].T).softmax(dim=-1)[0]
         top = probs.topk(k)
+        bprobs = (100.0 * f @ _m["clip_brands"].T).softmax(dim=-1)[0] if "clip_brands" in _m else None
     labels = _m["clip_labels"]
-    return [{"en": labels[i][0], "ja": labels[i][1], "known": bool(labels[i][2]), "score": round(float(s), 3)}
-            for s, i in zip(top.values.tolist(), top.indices.tolist())]
+    items = [{"en": labels[i][0], "ja": labels[i][1], "known": bool(labels[i][2]), "score": round(float(s), 3)}
+             for s, i in zip(top.values.tolist(), top.indices.tolist())]
+    if not with_brands:
+        return items
+    brands = []
+    if bprobs is not None:
+        n = len(BRANDS)
+        generic = float(bprobs[n:].sum())
+        bt = bprobs[:n].topk(2)
+        brands = [{"en": BRANDS[i]["en"], "score": round(float(s), 3)} for s, i in zip(bt.values.tolist(), bt.indices.tolist())
+                  if float(s) > max(0.15, generic)]
+    return items, brands
+
+
+def nearest_products(text, k=4, skip=()):
+    """Products closest in meaning to a request (CLIP text encoder), or by spelling when vision is not loaded.
+    Returns [{"en", "ja", "score"}]. Used when nothing matched exactly, and for 'related' suggestions."""
+    labels = vision_labels()
+    out = []
+    if READY["vision"] and text.strip():
+        try:
+            import torch
+            with _lock, torch.no_grad():
+                q = _text_features([text[:200]])
+                sims = (q @ _m["clip_plain"].T)[0]
+                order = sims.argsort(descending=True).tolist()
+            for i in order:
+                if labels[i][0] not in skip:
+                    out.append({"en": labels[i][0], "ja": labels[i][1], "score": round(float(sims[i]), 3)})
+                if len(out) >= k:
+                    break
+            return out
+        except Exception:
+            out = []                       # fall back to spelling similarity
+    import difflib
+    words = [w for w in re.findall(r"[a-z]+", text.lower()) if len(w) >= 3 and w not in ENGLISH_WORDS and w not in STOP_WORDS]
+    grams = words + [" ".join(words[i:i + 2]) for i in range(len(words) - 1)]
+    scored = {}
+    for en, ja, _ in labels:
+        if en in skip:
+            continue
+        best = max((difflib.SequenceMatcher(None, g, en).ratio() for g in grams), default=0)
+        scored[en] = (best, ja)
+    for en, (sc, ja) in sorted(scored.items(), key=lambda x: -x[1][0])[:k]:
+        out.append({"en": en, "ja": ja, "score": round(sc, 3)})
+    return out
 
 
 # ----------------------------------------------------------------------------- barcodes

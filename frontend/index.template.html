@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kaimono AI · Shop Rakuten Ichiba in your own language</title>
-<meta name="description" content="An AI shopping concierge for Rakuten Ichiba. A fine-tuned 3B language model turns English, Telugu-English or Hindi-English requests into Japanese Rakuten searches.">
+<meta name="description" content="An AI shopping concierge for Rakuten Ichiba. A language model I fine-tuned (7B on a GPU, 3B on CPU) turns requests in 25 languages, voice, barcodes and photos into Japanese Rakuten searches.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
@@ -84,14 +84,14 @@ nav .wrap{display:flex;align-items:center;gap:18px;height:64px}
   <div class="wrap">
     <span class="pill"><span class="dot" id="dot"></span><span id="status">Checking the live AI model…</span></span>
     <h1>Shop Japan's biggest marketplace in your own language.</h1>
-    <p>Type it, say it in any of 25 languages, or point your camera at a barcode, a QR code or the item itself. My fine-tuned 3B language model turns it into the exact Japanese search on Rakuten Ichiba, and reads the answer back to you.</p>
+    <p>Type it, say it in any of 25 languages, or point your camera at a barcode, a QR code or the item itself. My fine-tuned language model turns it into the exact Japanese search on Rakuten Ichiba, finds the brand, suggests related items, and reads the answer back to you.</p>
     <div class="ctas">
       <a class="btn main" href="#try">Try it now</a>
       <a class="btn ghost" href="#how">See how it works</a>
     </div>
     <div class="chips">
       <div class="chip panel"><b>95.5%</b><span>exact match on held-out requests</span></div>
-      <div class="chip panel"><b>3B</b><span>parameter model, fine-tuned by me</span></div>
+      <div class="chip panel"><b id="msize">3B</b><span>parameter model, fine-tuned by me</span></div>
       <div class="chip panel"><b>25</b><span>languages by text and voice</span></div>
       <div class="chip panel"><b>Scan</b><span>barcodes, QR codes and items</span></div>
     </div>
@@ -152,6 +152,18 @@ pre{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui
 .camBtns{display:flex;gap:10px}.camBtns .btn{flex:1}
 #camMsg{margin:0;color:var(--muted);text-align:center;font-size:15px}
 .live b{color:var(--ink)}
+.more{display:grid;gap:10px}
+.more:empty{display:none}
+.more .lbl{font-size:13px;color:var(--muted)}
+.brandchip{display:inline-flex;align-items:center;gap:10px;justify-self:start;min-height:44px;padding:6px 14px 6px 8px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.07);color:var(--ink);text-decoration:none;font:600 15px Inter,sans-serif}
+.brandchip img{width:28px;height:28px;border-radius:8px;background:#fff;padding:2px}
+.brandchip:hover{border-color:var(--pink)}
+.rel{display:flex;flex-wrap:wrap;gap:8px}
+.rel button,.xlinks a{min-height:38px;display:inline-flex;align-items:center;border-radius:999px;border:1px solid var(--line);background:rgba(0,0,0,.3);color:var(--ink);padding:0 12px;font:14px Inter,sans-serif;cursor:pointer;text-decoration:none}
+.rel button:hover,.xlinks a:hover{border-color:var(--pink)}
+.xlinks{display:flex;flex-wrap:wrap;gap:8px}
+.lvl{display:inline-block;width:42px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
+.lvl i{display:block;height:100%;width:0;background:#fff}
 </style>
 <section id="try">
   <div class="wrap">
@@ -168,6 +180,7 @@ pre{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui
         <button type="button" class="tool" id="scan"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9v6M10 9v6M13 9v6M16 9v6"/></svg><span>Scan</span></button>
         <button type="button" class="tool" id="photoBtn"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Photo</span></button>
         <input type="file" id="photo" accept="image/*" hidden>
+        <label class="vo">I speak <select id="speakIn" aria-label="Language you speak in"></select></label>
         <label class="vo">Voice-over <select id="voice" aria-label="Voice-over language"></select></label>
       </div>
       <div class="ex" id="examples"></div>
@@ -189,6 +202,7 @@ pre{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui
           <button type="button" class="btn ghost" id="hear">Hear it</button>
           <button type="button" class="btn ghost" id="sayJa">Say it in Japanese</button>
         </div>
+        <div class="more" id="more"></div>
         <details><summary>Model output (JSON)</summary><pre id="json"></pre></details>
         <div class="fb" id="fb"><span>Did the model get it right?</span><button type="button" data-v="1">Yes</button><button type="button" data-v="0">No</button></div>
         <div class="warn" id="warn"></div>
@@ -240,7 +254,7 @@ pre{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui
     <div class="res">
       <div class="panel reveal">
         <div class="big">95.5%</div>
-        <p class="note" style="margin:6px 0 10px">exact match, fine-tuned 3B model</p>
+        <p class="note" style="margin:6px 0 10px">exact match, fine-tuned 3B model (first round; 7B scores are on its model page)</p>
         <div class="bar"><div class="lab"><span>Fine-tuned 3B model</span><b>95.5%</b></div><div class="track"><div class="fill" data-w="95.5"></div></div></div>
         <div class="bar"><div class="lab"><span>Rule-based parser</span><b>67.0%</b></div><div class="track"><div class="fill dim" data-w="67"></div></div></div>
         <p class="note">The test requests come from the same synthetic generator as the training data, so real-world accuracy will be lower. That is why every live search can be rated, and the ratings feed the next training round.</p>
@@ -393,24 +407,25 @@ const EXAMPLES = ['cheapest wireless earbuds under ¥5,000', 'a small rice cooke
   'best rated running shoes between 6000 and 12000 yen'];
 const STEPS = [
   ['Your words', 'Type naturally, in English or mixed with Telugu or Hindi.', '"naku 3000 lopu matcha kavali"', '<path d="M4 6h16M4 12h10M4 18h7"/>'],
-  ['Fine-tuned model', 'My 3B model reads the request and writes a structured search.', 'Qwen2.5-3B + QLoRA', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/>'],
+  ['Fine-tuned model', 'My model reads the request and writes a structured search: 7B on a GPU, 3B on CPU.', 'Qwen2.5-7B / 3B + QLoRA', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/>'],
   ['Search plan', 'Japanese keyword, budget and sort order as clean JSON.', '{"keyword_ja": "抹茶", "max_price": 3000}', '<path d="M8 4H6a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-2"/>'],
   ['Rakuten Ichiba', 'The exact search opens on Rakuten, filtered to your budget.', 'search.rakuten.co.jp', '<circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/><path d="M2.5 4h2.6l2.3 11.2h11.2l2-8.2H6.1"/>']];
 const FIELDS = [['Japanese keyword', 98.0], ['English keyword', 98.5], ['Minimum price', 97.5], ['Maximum price', 97.0], ['Sort order', 100]];
 const CARDS = [
-  ['Model', 'Qwen2.5-3B-Instruct fine-tuned with QLoRA (4-bit base, about 30M trainable parameters) to output one JSON search object.'],
+  ['Model', 'Qwen2.5-7B-Instruct (runs in 4-bit on one GPU) and Qwen2.5-3B-Instruct (CPU) fine-tuned with QLoRA to output one JSON search object, including brands and 16 languages.'],
   ['Training data', '3,400 synthetic shopping requests from a 140+ product English→Japanese vocabulary: templated, natural and Telugu/Hindi-English mixed phrasing.'],
   ['Training run', 'One epoch on a free Google Colab T4 GPU in about 18 minutes. Loss fell from 0.63 to under 0.005.'],
-  ['Voice in 25 languages', 'Speech is recognised by Whisper (pretrained, open source), which also translates it to English for my model. Answers are read back with the phone’s own voices.'],
-  ['Any typed language', 'Text that is not English is translated by NLLB-200 (pretrained, open source) before my model reads it. A multilingual training script is included for the next round.'],
-  ['Camera and barcodes', 'QR codes and JAN/EAN barcodes are read live in the browser and looked up in open product databases. Photos of items are recognised by CLIP (pretrained) over 260+ product names.'],
+  ['Voice in 25 languages', 'Speech is recognised by Whisper large-v3-turbo (pretrained, open source). Pick the language you speak for the best accuracy; recording stops by itself when you finish. Answers are read back with the phone’s own voices.'],
+  ['Any typed language', 'Text that is not English is translated by NLLB-200 (pretrained, open source) before my model reads it, and the 7B model was also trained on 16 languages directly.'],
+  ['Camera, barcodes and brands', 'QR codes and JAN/EAN barcodes are read live in the browser and looked up in open product databases. Photos are recognised by CLIP (pretrained) over 260+ products and 140+ brand logos.'],
+  ['Never a dead end', 'If the exact item is not found, you get the closest match, related items, more from the same brand, and a search without filters.'],
   ['Backend', 'FastAPI service running all models on a GPU, with a fallback rule parser if the model output is not valid JSON.'],
   ['Database', 'SQLite stores every search and every Yes/No rating, ready to become training data for the next round.'],
   ['Website', 'This page: Three.js 3D scene, live model status and an offline mode that still scans barcodes when the GPU is off.']];
 const WHY = [
   ['Opens the catalog to new shoppers', 'Foreign residents and visitors can search in the language they think in, including mixed Indian-English phrasing.'],
   ['Works on top of existing search', 'The model only writes the query. Rakuten Ichiba search, ranking and checkout stay exactly as they are.'],
-  ['Small and cheap to run', 'A 3B model answers in seconds on a single GPU and was trained in 18 minutes for free.'],
+  ['Cheap to run', 'The 7B model runs in 4-bit on one free T4 GPU; the 3B model was trained in 18 minutes for free.'],
   ['Learns from every search', 'Yes/No ratings are stored, so each training round can fix the mistakes real users find.'],
   ['Measurable', 'Every field is scored against a held-out test set, so each new version must beat the last one.'],
   ['Next steps', 'Train on real query logs, add more languages and product attributes, and show items in the app through the official API.']];
@@ -441,21 +456,27 @@ $('voice').innerHTML = LANGS.map(() => '<option></option>').join('');
 [...$('voice').options].forEach((o, i) => { o.value = LANGS[i][0]; o.textContent = LANGS[i][1]; });
 try { const v = localStorage.getItem('kaimono-voice'); if (v && LNAME[v]) $('voice').value = v; } catch (e) {}
 $('voice').addEventListener('change', () => { try { localStorage.setItem('kaimono-voice', $('voice').value); } catch (e) {} });
+const SPEAK_IN = [['auto', 'Detect']].concat(LANGS.filter(l => l[2]).map(l => [l[0], l[1]]));
+$('speakIn').innerHTML = SPEAK_IN.map(() => '<option></option>').join('');
+[...$('speakIn').options].forEach((o, i) => { o.value = SPEAK_IN[i][0]; o.textContent = SPEAK_IN[i][1]; });
+try { const v = localStorage.getItem('kaimono-speak-in'); if (v && SPEAK_IN.some(l => l[0] === v)) $('speakIn').value = v; } catch (e) {}
+$('speakIn').addEventListener('change', () => { try { localStorage.setItem('kaimono-speak-in', $('speakIn').value); } catch (e) {} });
 
-const state = { base: null, online: false, device: '', features: {}, lastId: null, speech: null, ja: '' };
+const state = { base: null, online: false, device: '', features: {}, lastId: null, speech: null, ja: '', job: null, size: '' };
 const timeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 const speakLang = () => ($('voice').value === 'off' ? 'en' : $('voice').value);
 function setStatus(online, text) { $('dot').classList.toggle('on', online); $('status').textContent = text; }
 async function connect() {
   let base = '';
-  try { const cfg = await (await fetch('config.json?ts=' + Date.now(), { cache: 'no-store', signal: timeout(5000) })).json(); base = (cfg.backend || '').replace(/\/$/, ''); } catch (e) {}
+  try { const cfg = await (await fetch('config.json?ts=' + Date.now(), { cache: 'no-store', signal: timeout(5000) })).json(); base = (cfg.backend || '').replace(/\/$/, ''); if (cfg.model_label) { state.size = cfg.model_label; $('msize').textContent = cfg.model_label; } } catch (e) {}
   try {
     const r = await fetch(base + '/api/health', { signal: timeout(8000) });
     const h = await r.json();
     if (r.ok) {
       state.base = base; state.online = !!h.live_model; state.device = h.device; state.features = h.features || {};
+      state.size = h.model_label || ''; if (state.size) $('msize').textContent = state.size;
       const f = state.features, extra = [f.voice && 'voice', f.vision && 'camera', f.translate && '25 languages'].filter(Boolean);
-      setStatus(state.online, (state.online ? 'Live AI model online · ' + h.device : 'Backend online · AI model not loaded') + (extra.length ? ' · ' + extra.join(' · ') : ''));
+      setStatus(state.online, (state.online ? 'Live AI model' + (state.size ? ' (' + state.size + ')' : '') + ' online · ' + h.device : 'Backend online · AI model not loaded') + (extra.length ? ' · ' + extra.join(' · ') : ''));
       refreshStats();
       const loading = ['voice', 'vision', 'translate'].some(k => !f[k] && !(h.errors || {})[k]);
       if (loading) setTimeout(connect, 20000);   // voice, camera and translation finish loading after the main model
@@ -500,6 +521,7 @@ function show(p, by, id, warn, opts = {}) {
   state.lastId = id; $('fb').style.display = id ? 'flex' : 'none';
   if (id) $('fb').innerHTML = '<span>Did the model get it right?</span><button type="button" data-v="1">Yes</button><button type="button" data-v="0">No</button>';
   $('warn').textContent = warn || ''; $('msg').textContent = '';
+  renderMore(opts.more, p);
   state.speech = opts.speech || localSpeech(p); state.ja = /^\d+$/.test(p.keyword_ja) ? '' : p.keyword_ja;
   $('sayJa').style.display = state.ja ? '' : 'none';
   const r = $('result'); r.classList.remove('show'); void r.offsetWidth; r.classList.add('show');
@@ -511,8 +533,55 @@ function showNone(text) {
   $('msg').textContent = text || "I couldn't tell which product you want. Try naming it, for example: cheapest wireless earbuds under ¥5,000.";
 }
 function byLabel(d) {
-  return d.parser === 'model' ? 'Fine-tuned 3B model · ' + d.device + ' · ' + d.ms + ' ms'
+  const m = 'Fine-tuned ' + ((d.model_label || state.size) ? (d.model_label || state.size) + ' ' : '') + 'model';
+  return d.parser === 'model' && d.cached ? m + ' · same request as before, instant'
+    : d.parser === 'model' ? m + ' · ' + d.device + ' · ' + (d.ms < 10000 ? d.ms + ' ms' : (d.ms / 1000).toFixed(1) + ' s')
+    : d.parser === 'rules-quick' ? 'Quick answer · our model is checking it…'
+    : d.parser === 'nearest' ? 'Closest match (that exact item was not found)'
+    : d.parser === 'brand' ? 'Brand search' + (d.brand ? ' · ' + d.brand.en : '')
+    : d.parser === 'as-written' ? 'Your words, searched as written'
     : d.parser === 'rules-fallback' ? 'Rule parser (model output was not valid JSON)' : 'Rule parser';
+}
+function renderMore(d, p) {
+  const box = $('more'); box.replaceChildren(); if (!d) return;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  if (d.tip) box.append(el('div', 'warn', d.tip));
+  if (d.brand) {
+    const a = el('a', 'brandchip'); a.href = d.brand_url || d.rakuten_url || '#'; a.target = '_blank'; a.rel = 'noopener';
+    const img = new Image(); img.alt = ''; img.referrerPolicy = 'no-referrer'; img.src = d.brand.logo; img.onerror = () => img.remove();
+    a.append(img, document.createTextNode(d.brand.en + ' · ' + d.brand.ja + ' · all items ↗'));
+    box.append(a);
+  }
+  const links = el('div', 'xlinks');
+  if (d.broad_url) { const a = el('a', '', 'More results, no filters ↗'); a.href = d.broad_url; a.target = '_blank'; a.rel = 'noopener'; links.append(a); }
+  if (d.exact_url) { const a = el('a', '', 'Search my exact words ↗'); a.href = d.exact_url; a.target = '_blank'; a.rel = 'noopener'; links.append(a); }
+  if (links.children.length) box.append(links);
+  if (d.related && d.related.length) {
+    box.append(el('div', 'lbl', d.brand ? 'More from ' + d.brand.en + ' and related items' : 'Related items'));
+    const rel = el('div', 'rel');
+    d.related.forEach(r => {
+      const b = el('button', '', r.en); b.type = 'button'; b.title = r.ja;
+      b.onclick = () => show(Object.assign({}, p || d.params, { keyword_ja: r.ja, keyword_en: r.en }), 'Related item', null, '', { more: d });
+      rel.append(b);
+    });
+    box.append(rel);
+  }
+}
+async function followUp(d) {            // CPU quick mode: swap in our model's answer when it is ready
+  const job = state.job = d.pending, end = Date.now() + 240000;
+  while (Date.now() < end) {
+    await new Promise(r => setTimeout(r, 1500));
+    if (state.job !== job) return;      // a newer search replaced this one
+    let r; try { r = await (await fetch(state.base + '/api/result/' + job, { signal: timeout(10000) })).json(); } catch (e) { continue; }
+    if (!r.done) continue;
+    if (state.job !== job) return;
+    state.job = null;
+    if (!r.params) { if (!d.params) showNone(); return; }
+    if (r.changed || !d.params) show(r.params, byLabel(r), r.id, '', { speech: r.speech, url: r.rakuten_url, more: r });
+    else { $('by').textContent = byLabel(r) + ' · confirmed ✓'; $('json').textContent = JSON.stringify(r.params, null, 2); }
+    refreshStats(); return;
+  }
+  if (state.job === job) { state.job = null; $('by').textContent = 'Quick answer (the model is still busy)'; }
 }
 function heardLine(d, how) {
   if (!d.text) return '';
@@ -521,10 +590,15 @@ function heardLine(d, how) {
     + (d.text_en ? '  →  “' + d.text_en + '”' : '');
 }
 function showParsed(d, how) {
+  state.job = null;
   if (d.type === 'product' || d.type === 'url') { showCode(d); return; }
   setExtra(null); setHeard(how === 'voice' || d.text_en ? heardLine(d, how) : '');
-  if (d.params) show(d.params, byLabel(d), d.id, '', { speech: d.speech, url: d.rakuten_url });
+  const unsure = how === 'voice' && !d.lang_chosen && d.lang_prob != null && d.lang_prob < 0.6
+    ? 'Not sure which language you spoke. Choose it in “I speak” and try again for a better result.' : '';
+  if (d.params) show(d.params, byLabel(d), d.id, unsure, { speech: d.speech, url: d.rakuten_url, more: d });
+  else if (d.pending) { $('result').classList.remove('show'); $('msg').textContent = 'Our AI model is reading your request… (CPU, up to a minute)'; }
   else { showNone(); speak(d.speech && d.speech.text, d.speech && d.speech.lang); }
+  if (d.pending) followUp(d);
   refreshStats();
 }
 async function post(path, body, ms) {
@@ -535,11 +609,11 @@ async function post(path, body, ms) {
   if (!r.ok) throw Object.assign(new Error(d.detail || ('HTTP ' + r.status)), { status: r.status });
   return d;
 }
-function busy(on, label) { $('go').disabled = on; $('go').textContent = on ? (label || (state.device === 'CPU' ? 'Thinking… (CPU, up to a minute)' : 'Thinking…')) : 'Search'; }
+function busy(on, label) { $('go').disabled = on; $('go').textContent = on ? (label || 'Thinking…') : 'Search'; }
 
 async function search() {
   const text = $('q').value.trim(); if (!text) { $('q').focus(); return; }
-  busy(true);
+  state.lastQuery = text; busy(true);
   try {
     if (state.base !== null) {
       try { showParsed(await post('/api/parse', { text, speak: speakLang() }), 'text'); return; }
@@ -559,27 +633,28 @@ async function micClick() {
   if (rec && rec.state === 'recording') { rec.stop(); return; }
   if (state.base !== null && state.features.voice && window.MediaRecorder && navigator.mediaDevices) {
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
     catch (e) { showNone('Microphone permission was blocked. Allow the microphone for this site and try again.'); return; }
     const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
     rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined); chunks = [];
     rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     rec.onstop = async () => {
-      clearTimeout(recTimer); stream.getTracks().forEach(t => t.stop()); setMic(false);
+      clearTimeout(recTimer); stopMeter(); stream.getTracks().forEach(t => t.stop()); setMic(false);
       const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
       const fd = new FormData(); fd.append('audio', blob, 'speech.' + (blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'));
-      fd.append('speak', speakLang());
-      busy(true, 'Listening to your recording…');
+      fd.append('speak', speakLang()); fd.append('lang', $('speakIn').value);
+      busy(true, 'Understanding what you said…');
       try { showParsed(await post('/api/transcribe', fd), 'voice'); }
       catch (e) { showNone('Voice error: ' + e.message); }
       finally { busy(false); }
     };
-    rec.start(); setMic(true); recTimer = setTimeout(() => rec && rec.state === 'recording' && rec.stop(), 10000);
+    rec.start(250); setMic(true); startMeter(stream);
+    recTimer = setTimeout(() => rec && rec.state === 'recording' && rec.stop(), 15000);
     return;
   }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { showNone('Voice input needs the live AI model, or a browser with speech recognition (Chrome).'); return; }
-  const r = new SR(); const v = $('voice').value;
+  const r = new SR(); const v = $('speakIn').value !== 'auto' ? $('speakIn').value : $('voice').value;
   r.lang = LTAG[v] || navigator.language || 'en-US'; r.interimResults = true; r.maxAlternatives = 1;
   setMic(true);
   r.onresult = e => { const t = [...e.results].map(x => x[0].transcript).join(' '); $('q').value = t; if (e.results[e.results.length - 1].isFinal) { r.stop(); search(); } };
@@ -587,14 +662,36 @@ async function micClick() {
   r.onend = () => setMic(false);
   try { r.start(); } catch (e) { setMic(false); }
 }
-function setMic(on) { $('mic').classList.toggle('rec', on); $('mic').querySelector('span').textContent = on ? 'Listening… tap to stop' : 'Speak'; }
+function setMic(on) {
+  $('mic').classList.toggle('rec', on);
+  $('mic').querySelector('span').innerHTML = on ? 'Listening… <span class="lvl"><i id="lvl"></i></span>' : 'Speak';
+}
+// Stops by itself about 1.5 s after you finish speaking (max 15 s), and shows your voice level while recording.
+let meter = null;
+function startMeter(stream) {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)(), an = ac.createAnalyser();
+    an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize), t0 = performance.now();
+    let spoke = false, quiet = t0;
+    meter = { ac, id: setInterval(() => {
+      an.getFloatTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length), now = performance.now(), bar = document.getElementById('lvl');
+      if (bar) bar.style.width = Math.min(100, Math.round(rms * 900)) + '%';
+      if (rms > 0.025) { spoke = true; quiet = now; }
+      if (spoke && now - quiet > 1500 && now - t0 > 1500 && rec && rec.state === 'recording') rec.stop();
+    }, 100) };
+  } catch (e) { meter = null; }
+}
+function stopMeter() { if (meter) { clearInterval(meter.id); try { meter.ac.close(); } catch (e) {} meter = null; } }
 
 // ---------------------------------------------------------------- photo + camera
 async function sendImage(blob) {
   if (!(state.base !== null && state.features.vision)) {
     showNone('Item recognition needs the live AI model, which is offline right now. Barcodes and QR codes still work.'); return;
   }
-  const fd = new FormData(); fd.append('image', blob, 'item.jpg'); fd.append('hint', $('q').value.trim()); fd.append('speak', speakLang());
+  const typed = $('q').value.trim(), hint = typed && typed !== state.lastQuery ? typed : '';   // an old search is not a hint
+  const fd = new FormData(); fd.append('image', blob, 'item.jpg'); fd.append('hint', hint); fd.append('speak', speakLang());
   busy(true, 'Looking at your photo…');
   try {
     const d = await post('/api/image', fd);
@@ -604,13 +701,14 @@ async function sendImage(blob) {
       const b = document.createElement('button'); b.type = 'button'; if (i === 0) b.className = 'on';
       b.textContent = l.en + ' · ' + l.ja + ' · ' + Math.round(l.score * 100) + '%';
       b.onclick = () => { [...wrap.children].forEach(c => c.classList.remove('on')); b.classList.add('on');
-        const p = Object.assign({}, d.params, { keyword_ja: l.ja, keyword_en: l.en });
-        show(p, 'Image recognition (CLIP) · ' + Math.round(l.score * 100) + '% sure', null, '', {}); };
+        const bj = d.brand ? d.brand.ja + ' ' : '', be = d.brand ? d.brand.en + ' ' : '';
+        const p = Object.assign({}, d.params, { keyword_ja: bj + l.ja, keyword_en: be + l.en });
+        show(p, 'Image recognition (CLIP) · ' + Math.round(l.score * 100) + '% sure', null, '', { more: d }); };
       wrap.appendChild(b);
     });
     setExtra(wrap);
     show(d.params, 'Image recognition (CLIP) · ' + Math.round(d.labels[0].score * 100) + '% sure', d.id,
-      d.labels[0].score < 0.35 ? 'Not sure about this one. Tap another guess above if it fits better.' : '', { speech: d.speech, url: d.rakuten_url });
+      d.labels[0].score < 0.35 ? 'Not sure about this one. Tap another guess above if it fits better.' : '', { speech: d.speech, url: d.rakuten_url, more: d });
     refreshStats();
   } catch (e) { showNone('Photo error: ' + e.message); }
   finally { busy(false); }
@@ -687,7 +785,7 @@ function showCode(d) {
   if (d.name_url) { const a = document.createElement('a'); a.className = 'btn ghost'; a.href = d.name_url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Search by name ↗'; box.appendChild(a); }
   setExtra(box);
   show(d.params, 'Barcode lookup' + (pr ? ' · ' + pr.source : ''), d.id || null, '',
-    { title: pr && pr.name ? pr.name : 'Barcode', subtitle: 'JAN / EAN ' + d.code, url: d.rakuten_url, raw: d,
+    { title: pr && pr.name ? pr.name : 'Barcode', subtitle: 'JAN / EAN ' + d.code, url: d.rakuten_url, raw: d, more: d,
       speech: d.speech || { text: (pr ? 'Found ' + pr.name + '. ' : '') + 'Searching Rakuten for this barcode.', lang: 'en-US' } });
   refreshStats();
 }
@@ -714,9 +812,10 @@ import * as THREE from 'three';
 const cv = document.getElementById('bg');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let renderer = null;
-try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); } catch (e) { cv.remove(); }
+const small = innerWidth < 700 || matchMedia('(pointer: coarse)').matches;   // phones: lighter scene, 30 fps
+try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: !small, alpha: true, powerPreference: 'low-power' }); } catch (e) { cv.remove(); }
 if (renderer) {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  renderer.setPixelRatio(small ? 1 : Math.min(devicePixelRatio, 1.5));
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x0f0d12, 0.04);
   const cam = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
@@ -728,8 +827,8 @@ if (renderer) {
   const geos = [new THREE.IcosahedronGeometry(1, 0), new THREE.OctahedronGeometry(1, 0), new THREE.TorusKnotGeometry(0.6, 0.2, 90, 12),
                 new THREE.DodecahedronGeometry(0.9, 0), new THREE.TorusGeometry(0.8, 0.22, 16, 48)];
   const cols = [0xff3b5c, 0xffb3c7, 0xf7f2f4, 0xc81d42];
-  const small = innerWidth < 700, items = [];
-  for (let i = 0; i < (small ? 16 : 28); i++) {
+  const items = [];
+  for (let i = 0; i < (small ? 10 : 28); i++) {
     const wire = i % 4 === 3;
     const mat = new THREE.MeshStandardMaterial({ color: cols[i % cols.length], roughness: 0.35, metalness: 0.3, flatShading: true,
       wireframe: wire, transparent: true, opacity: wire ? 0.55 : 0.93 });
@@ -739,7 +838,7 @@ if (renderer) {
     m.userData = { rx: (Math.random() - 0.5) * 0.8, ry: (Math.random() - 0.5) * 0.8, ph: Math.random() * 6.28, y: m.position.y };
     scene.add(m); items.push(m);
   }
-  const P = small ? 600 : 1300, pos = new Float32Array(P * 3);
+  const P = small ? 300 : 1300, pos = new Float32Array(P * 3);
   for (let i = 0; i < P; i++) { pos[i * 3] = (Math.random() - 0.5) * 44; pos[i * 3 + 1] = (Math.random() - 0.5) * 70 - 14; pos[i * 3 + 2] = (Math.random() - 0.5) * 22 - 5; }
   const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const pts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffb3c7, size: 0.06, transparent: true, opacity: 0.75 }));
@@ -749,6 +848,7 @@ if (renderer) {
   const size = () => { renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
   size(); addEventListener('resize', size);
   const clock = new THREE.Clock();
+  let last = 0;
   const frame = () => {
     const t = clock.getElapsedTime(), sy = scrollY / innerHeight;
     for (const m of items) { m.rotation.x += m.userData.rx * 0.01; m.rotation.y += m.userData.ry * 0.01;
@@ -757,7 +857,12 @@ if (renderer) {
     cam.position.x += (mx * 2 - cam.position.x) * 0.04; cam.position.y += (-my * 1.5 - cam.position.y) * 0.04; cam.lookAt(0, 0, 0);
     renderer.render(scene, cam);
   };
-  if (reduce) frame(); else renderer.setAnimationLoop(() => { if (!document.hidden) frame(); });
+  if (reduce) frame();
+  else renderer.setAnimationLoop(now => {
+    if (document.hidden || !document.getElementById('cam').hidden) return;   // camera open: give the phone's power to the scanner
+    if (small && now - last < 32) return;
+    last = now; frame();
+  });
 }
 </script>
 </body>

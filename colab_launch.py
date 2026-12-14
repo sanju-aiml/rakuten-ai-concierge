@@ -7,8 +7,8 @@ Launch Kaimono AI on Google Colab (Runtime -> T4 GPU).
   4. Deploys the same website to Vercel.                                                    [VERCEL_TOKEN, optional]
   5. Pushes this project to GitHub.                                                         [GITHUB_TOKEN, optional]
   6. Backs up searches + ratings to a private Hugging Face dataset every 10 minutes.        [HF_TOKEN]
-Uses <you>/rakuten-query-parser-3b-multilingual and <you>/kaimono-clip-products automatically once the training
-scripts in training/ have uploaded them.
+Model choice: on a GPU <you>/rakuten-query-parser-7b-lora (4-bit 7B, after training/train_query_parser_7b.py), else the
+3B models; on CPU always 3B. <you>/kaimono-clip-products is used for photos once train_image_clip.py uploaded it.
 
 Secrets come from Colab Secrets (key icon, Notebook access ON) or environment variables.
 Usage in Colab:
@@ -43,6 +43,8 @@ TUNNEL_LOG2 = os.path.join(WORK, "tunnel2.log")
 
 
 def secret(key):
+    if os.environ.get(key, "").strip():       # pasted in the notebook's token cell
+        return os.environ[key].strip()
     try:
         from google.colab import userdata
         value = userdata.get(key)
@@ -81,6 +83,26 @@ for mod, pkg in (("fastapi", "fastapi"), ("uvicorn", "uvicorn"), ("multipart", "
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", pkg])
 if not shutil.which("ffmpeg"):
     subprocess.run(["apt-get", "install", "-y", "-qq", "ffmpeg"], capture_output=True)
+try:                                   # Kaggle images can ship an older transformers; the backend needs 4.56+
+    from importlib.metadata import version as _ver
+    _tv = tuple(int(x) for x in re.findall(r"\d+", _ver("transformers"))[:2])
+except Exception:
+    _tv = (0, 0)
+if _tv < (4, 56):
+    print("Updating transformers...")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-U", "transformers>=4.56"])
+try:
+    import torch
+    HAS_GPU = torch.cuda.is_available()
+except Exception:
+    HAS_GPU = False
+if HAS_GPU:                            # 7B runs in 4-bit with a LoRA adapter
+    for mod, pkg in (("peft", "peft"), ("bitsandbytes", "bitsandbytes"), ("accelerate", "accelerate")):
+        try:
+            __import__(mod)
+        except ImportError:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", pkg])
+print("Reading secrets (Colab: if a popup asks, tap Grant access. Kaggle: Add-ons -> Secrets, tick each one)...")
 
 HF_TOKEN = secret("HF_TOKEN")
 hf_user = None
@@ -97,15 +119,21 @@ try:
             return True
         except Exception:
             return False
+    ml = f"{owner}/rakuten-query-parser-3b-multilingual"
+    FALLBACK = ml if _exists(ml) else f"{owner}/rakuten-query-parser-3b"
+    big = f"{owner}/rakuten-query-parser-7b-lora"
+    HAS_7B = _exists(big)
     if not MODEL_ID:
-        ml = f"{owner}/rakuten-query-parser-3b-multilingual"
-        MODEL_ID = ml if _exists(ml) else f"{owner}/rakuten-query-parser-3b"
+        MODEL_ID = big if (HAS_GPU and HAS_7B) else FALLBACK
     if not CLIP_ID and _exists(f"{owner}/kaimono-clip-products"):
         CLIP_ID = f"{owner}/kaimono-clip-products"
 except Exception as e:
     print("Hugging Face check skipped:", str(e)[:150])
 MODEL_ID = MODEL_ID or "Sanju1234567/rakuten-query-parser-3b"
-print("Model:", MODEL_ID, "| image model:", CLIP_ID or "openai/clip-vit-base-patch16 (pretrained)")
+FALLBACK = globals().get("FALLBACK") or "Sanju1234567/rakuten-query-parser-3b"
+HAS_7B = globals().get("HAS_7B", False)
+print("Model:", MODEL_ID, "| GPU:", "yes" if HAS_GPU else "NO (7B needs a GPU, using 3B)",
+      "| image model:", CLIP_ID or "CLIP (pretrained)")
 subprocess.check_call([sys.executable, os.path.join(ROOT, "build_frontend.py")])
 subprocess.run(["pkill", "-f", "uvicorn app:app"], capture_output=True)
 subprocess.run(["pkill", "-f", "cloudflared tunnel"], capture_output=True)
@@ -113,13 +141,14 @@ subprocess.run(["pkill", "-f", "nokey@localhost.run"], capture_output=True)
 subprocess.run(["pkill", "-f", "frpc_linux"], capture_output=True)
 
 # ----------------------------------------------------------------------------- 1. backend
-env = dict(os.environ, MODEL_ID=MODEL_ID, DB_PATH=DB_PATH, FRONTEND_DIR=os.path.join(ROOT, "frontend"), KAIMONO_EXTRAS="1")
+env = dict(os.environ, MODEL_ID=MODEL_ID, FALLBACK_MODEL_ID=FALLBACK if FALLBACK != MODEL_ID else "", DB_PATH=DB_PATH,
+           FRONTEND_DIR=os.path.join(ROOT, "frontend"), KAIMONO_EXTRAS="1")
 if CLIP_ID:
     env["CLIP_ID"] = CLIP_ID
 backend = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", str(PORT)],
                            cwd=os.path.join(ROOT, "backend"), env=env,
                            stdout=open(BACKEND_LOG, "w"), stderr=subprocess.STDOUT)
-print("Loading the model on the GPU (first time downloads ~6 GB, 2-5 min)...")
+print("Loading the model (first time downloads 6-15 GB, 2-8 min)...")
 t0, health = time.time(), None
 while time.time() - t0 < 1200:
     if backend.poll() is not None:
@@ -135,7 +164,7 @@ if not health:
     raise SystemExit("Backend did not start in 20 minutes. Log:\n" + tail(BACKEND_LOG))
 print("Backend ready:", health["model"], "|", health["device"])
 if health["device"] != "GPU":
-    print("\n" + "!" * 64 + "\nWARNING: no GPU. Each search will take 30-60 s on CPU.\n"
+    print("\n" + "!" * 64 + "\nWARNING: no GPU. The site answers at once with the quick parser; our 3B model confirms in 20-60 s.\n"
           "Fix: Runtime -> Change runtime type -> T4 GPU, then run again.\n"
           "If Colab says no GPU is available, your free GPU time is used up for now: try again later.\n" + "!" * 64 + "\n")
 
@@ -213,7 +242,7 @@ if HF_TOKEN:
             with open(os.path.join(d, "index.html"), "w", encoding="utf-8") as f:
                 f.write(page)
             with open(os.path.join(d, "config.json"), "w") as f:
-                json.dump({"backend": backend_url, "updated": int(time.time())}, f)
+                json.dump({"backend": backend_url, "model_label": health.get("model_label", ""), "updated": int(time.time())}, f)
             with open(os.path.join(d, "README.md"), "w") as f:
                 f.write("---\ntitle: Kaimono AI\nemoji: 🛍️\ncolorFrom: red\ncolorTo: pink\nsdk: static\napp_file: index.html\n"
                         "pinned: false\nshort_description: Shop Rakuten Ichiba in your own language\n---\n\n"
@@ -253,7 +282,7 @@ if VERCEL_TOKEN:
         os.makedirs(vdir, exist_ok=True)
         shutil.copy(os.path.join(ROOT, "frontend", "index.html"), os.path.join(vdir, "index.html"))
         with open(os.path.join(vdir, "config.json"), "w") as f:
-            json.dump({"backend": backend_url, "updated": int(time.time())}, f)
+            json.dump({"backend": backend_url, "model_label": health.get("model_label", ""), "updated": int(time.time())}, f)
         with open(os.path.join(vdir, "vercel.json"), "w") as f:
             json.dump({"headers": [{"source": "/config.json", "headers": [{"key": "Cache-Control", "value": "no-store"}]}]}, f)
         print("Deploying the website to Vercel...")
@@ -367,8 +396,14 @@ for _ in range(120):
     except Exception:
         errors = {}
     time.sleep(5)
-for k, label in (("voice", "Voice input (Whisper)"), ("translate", "25 languages (NLLB)"), ("vision", "Camera item recognition (CLIP)")):
-    print(f"  {label}: {'ready' if features.get(k) else 'not ready: ' + str(errors.get(k, 'still loading'))}")
+try:
+    models = json.loads(get(f"http://127.0.0.1:{PORT}/api/health", 5)[1]).get("models", {})
+except Exception:
+    models = {}
+print(f"  Shopping model: {health['model']} ({health.get('model_label') or '?'}, {health['device']})")
+for k, label in (("voice", "Voice input"), ("translate", "25 languages"), ("vision", "Camera, photos and logos")):
+    state = f"ready ({models.get(k, '')})" if features.get(k) else "not ready: " + str(errors.get(k, "still loading"))
+    print(f"  {label}: {state}")
 
 print("\n" + "=" * 64)
 print("WEBSITE (open this, record your demo):", site_url)
@@ -381,3 +416,8 @@ if github_url:
     print("GitHub:", github_url)
 print("=" * 64)
 print("Keep this Colab tab open: the AI model runs here. When Colab stops, the website still opens and works in demo mode.")
+if HAS_GPU and not HAS_7B:
+    print("\nNext: train the 7B model (about 2 h on a T4):  %run " + os.path.join(ROOT, "training", "train_query_parser_7b.py"))
+    print("Then Run all again: the website switches to the 7B model by itself.")
+elif not HAS_GPU:
+    print("\nNo GPU here, so the 3B model is running. On a GPU (Kaggle GPU T4 x2 or Colab T4) the 7B model is used.")

@@ -44,6 +44,8 @@ dev = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def secret(key):
+    if os.environ.get(key, "").strip():       # pasted in the notebook's token cell (no Colab popup)
+        return os.environ[key].strip()
     for get in (lambda k: importlib.import_module("google.colab.userdata").get(k),
                 lambda k: importlib.import_module("kaggle_secrets").UserSecretsClient().get_secret(k)):
         try:

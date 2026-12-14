@@ -49,6 +49,8 @@ assert torch.cuda.is_available(), "Needs a GPU: Runtime -> Change runtime type -
 
 
 def secret(key):
+    if os.environ.get(key, "").strip():       # pasted in the notebook's token cell (no Colab popup)
+        return os.environ[key].strip()
     import importlib
     for get in (lambda k: importlib.import_module("google.colab.userdata").get(k),
                 lambda k: importlib.import_module("kaggle_secrets").UserSecretsClient().get_secret(k)):
@@ -122,6 +124,8 @@ model = prepare_model_for_kbit_training(model)
 model = get_peft_model(model, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, task_type="CAUSAL_LM",
                                          target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]))
 model.print_trainable_parameters()
+model.is_parallelizable = True     # Kaggle has 2 GPUs: keep the 4-bit model on GPU 0, no DataParallel
+model.model_parallel = True
 
 
 def prompt(request):

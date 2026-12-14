@@ -2,7 +2,7 @@
 
 An AI shopping concierge for Rakuten Ichiba. You **type it, say it in any of 25 languages, or point your camera** at a barcode, a QR code or the item itself. A **3B language model I fine-tuned** turns the request into the exact Japanese search on Rakuten Ichiba (product keyword in Japanese, budget, sort order), and the answer is read back to you in your language.
 
-- **Website:** https://sanju1234567-rakuten-ai-concierge.static.hf.space
+- **Website:** https://kaimono-ai.vercel.app
 - **Model:** [Sanju1234567/rakuten-query-parser-3b](https://huggingface.co/Sanju1234567/rakuten-query-parser-3b)
 
 > "naku 3000 lopu matcha kavali" → `{"keyword_ja": "抹茶", "keyword_en": "matcha", "min_price": null, "max_price": 3000, "sort": "standard"}` → Rakuten Ichiba search for 抹茶 up to ¥3,000
@@ -32,12 +32,14 @@ The test requests come from the same synthetic generator as the training data, s
 
 | Input | How it works | Model |
 |---|---|---|
-| Typed text, English or Telugu/Hindi-English | read directly by the fine-tuned model | **ours**: rakuten-query-parser-3b |
-| Typed text in 24 other languages | translated to English, then the fine-tuned model | NLLB-200 600M (pretrained) + ours |
-| Voice in any of those languages | language detected, speech transcribed and translated to English | Whisper small (pretrained) + ours |
+| Typed text, English or Telugu/Hindi-English | read directly by the fine-tuned model | **ours**: rakuten-query-parser-7b-lora (GPU) / -3b (CPU) |
+| Typed text in 24 other languages | translated to English, then the fine-tuned model (the 7B also trained on 16 languages) | NLLB-200 1.3B (pretrained) + ours |
+| Voice in any of those languages | pick the language you speak (or auto-detect among the 25), auto-stop on silence, volume normalised, transcribed, translated | Whisper large-v3-turbo (pretrained) + NLLB + ours |
+| Brands and companies | 140+ brands found in requests, barcodes and logos in photos; searches that brand and suggests its other products | brand list + CLIP |
 | Barcode (JAN/EAN/UPC) | read live in the browser (BarcodeDetector or ZXing), looked up in Open Food Facts / UPCitemdb, Rakuten searched by the code | none |
 | QR code | links open, text is searched | none |
-| Photo of an item | zero-shot recognition over 260+ product names (fine-tunable with your photos) | CLIP ViT-B/16 (pretrained or fine-tuned) |
+| Photo of an item | zero-shot recognition over 260+ product names and brand logos (fine-tunable with your photos) | CLIP ViT-L/14 (GPU) or B/16 (pretrained or fine-tuned) |
+| Never a dead end | closest product when nothing matches exactly, related items, more from the same brand, a link without filters | ours + CLIP text similarity |
 | Voice-over | answer translated to the chosen language and spoken with the phone's own voices | NLLB-200 + browser speech synthesis |
 
 Pretrained models are labelled as such; the shopping query parser is the model I trained.
@@ -60,6 +62,13 @@ Pretrained models are labelled as such; the shopping query parser is the model I
 | `GET /api/stats` | searches, model answers, ratings, share rated correct |
 
 ## Model and training
+
+**7B** (`training/train_query_parser_7b.py`, about 2 h on a Kaggle/Colab T4, or `Kaimono_7B_training.ipynb` with Kaggle "Save & Run All"):
+`Qwen/Qwen2.5-7B-Instruct` with QLoRA (4-bit base, LoRA r16 on all attention and MLP projections) on English, Telugu/Hindi-English,
+brand requests and 16 NLLB-translated languages; reports exact match per language and on brand requests; uploads the LoRA
+adapter `rakuten-query-parser-7b-lora`. The backend loads the 4-bit base + adapter on any T4 and falls back to 3B on CPU.
+
+**3B, round 1:**
 
 - Base: `Qwen/Qwen2.5-3B-Instruct`, fine-tuned with QLoRA (4-bit base, ~30M trainable parameters).
 - Data: 3,400 synthetic shopping requests (templated, natural and Telugu/Hindi-English mixed) from a 142-product English→Japanese vocabulary with synonyms, modifiers, budgets and sort intents. 200 more held out for testing.
@@ -101,4 +110,4 @@ colab_launch.py     one-command launch on Colab
 **P. Sanjay Kumar**, final-year B.Tech CSE (AI & ML), GMR Institute of Technology, India, graduating April 2027.
 [GitHub](https://github.com/sanju-aiml) · [LinkedIn](https://linkedin.com/in/sanjay-kumar-357011369) · [Hugging Face](https://huggingface.co/Sanju1234567) · 7082.sanjaykumar@gmail.com
 
-Code: MIT license. Model weights: derived from Qwen2.5-3B-Instruct, Qwen Research License. Pretrained models used as-is: Whisper (MIT), CLIP (MIT), NLLB-200 (CC-BY-NC-4.0, non-commercial). Product data: Open Food Facts (ODbL), UPCitemdb.
+Code: MIT license. Model weights: 7B adapter on Qwen2.5-7B-Instruct (Apache-2.0); 3B derived from Qwen2.5-3B-Instruct (Qwen Research License). Pretrained models used as-is: Whisper (MIT), CLIP (MIT), NLLB-200 (CC-BY-NC-4.0, non-commercial). Brand names and site icons belong to their owners and are shown only to label which brand was found. Product data: Open Food Facts (ODbL), UPCitemdb.
